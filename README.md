@@ -8,6 +8,14 @@
 
 [![build](https://github.com/cityji/honor-magickbookpro-fingerprint-driver/actions/workflows/ci.yml/badge.svg)](https://github.com/cityji/honor-magickbookpro-fingerprint-driver/actions/workflows/ci.yml)
 
+> **About this repository:** a private working fork continuing the public
+> [cityji/honor-magickbookpro-fingerprint-driver](https://github.com/cityji/honor-magickbookpro-fingerprint-driver)
+> (FPC `10a5:a900`) toward the `10a5:a921` sensor (HONOR MagicBook X16 Plus 2024).
+> The badge, quick install and release links below still point at the upstream
+> repository, where the working `a900` driver and CI live. Local additions so far:
+> `a921-probe.py` / `a921-probe2.py` (device probing) and `docs/INVESTIGATION.md`
+> §9 on what the `a900` findings imply for `a921`. Nothing is published upstream yet.
+
 Working fingerprint enrollment and login on Linux for the Fingerprint Cards
 `10a5:a900` sensor, which no distro supports out of the box.
 
