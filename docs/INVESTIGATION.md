@@ -1795,7 +1795,7 @@ FPCBEP: fpc_pc_1035_lenovo_cs23_27.26.23.39 (Apr 26 2023 10:07:08)
 ```
 
 and it supports this sensor. Measured directly against the installed blob with a
-20-line harness that `dlopen`s it (`$CLAUDE_JOB_DIR/tmp/probe.c`):
+small harness that `dlopen`s it (committed as `tools/probe-blob.c`):
 
 ```
 hw_details(0x331) -> 0 : type=7 rev=3 w=64 h=176 companions=6
