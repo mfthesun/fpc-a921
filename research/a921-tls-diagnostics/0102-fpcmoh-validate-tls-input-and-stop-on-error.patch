@@ -1,0 +1,144 @@
+--- a/libfprint/drivers/fpcmoh/fpc.c
++++ b/libfprint/drivers/fpcmoh/fpc.c
+@@ -1728,6 +1728,12 @@
+ {
+   int ret;
+ 
++  if (!pDevCtx->tls_data || pDevCtx->tls_data_len == 0)
++    {
++      fp_err ("%s: no TLS key container received", G_STRFUNC);
++      return -1;
++    }
++
+   ret = fpc_tls_buff_init ();
+   if (ret)
+     {
+@@ -1747,6 +1753,8 @@
+   if (ret)
+     {
+       fp_err ("%s: fpc_enclave_handle_tls_connection, failded ret: %d", G_STRFUNC, ret);
++      fpc_tls_write_buff_release ();
++      fpc_tls_buff_release ();
+       return ret;
+     }
+ 
+@@ -1771,6 +1779,9 @@
+ {
+   FpiDeviceFpcMoh *self = FPI_DEVICE_FPCMOH (device);
+ 
++  g_clear_pointer (&self->dev_ctx->tls_data, g_free);
++  self->dev_ctx->tls_data_len = 0;
++
+   fp_dbg ("enter %s", G_STRFUNC);
+   if (error)
+     {
+@@ -1779,8 +1790,20 @@
+       return;
+     }
+ 
+-  g_assert (self->dev_ctx->tls_data);
+-  memcpy (self->dev_ctx->tls_data, transfer->buffer, 121);
++  fp_dbg ("GET_TLS_KEY: requested %" G_GSSIZE_FORMAT ", received %" G_GSSIZE_FORMAT,
++          transfer->length, transfer->actual_length);
++  /* Both observed wrappers have a seven-u32 header; crypto validation is later. */
++  if (!transfer->buffer || transfer->actual_length < 7 * (gssize) sizeof (guint32) ||
++      transfer->actual_length > transfer->length)
++    {
++      fpi_ssm_mark_failed (transfer->ssm,
++                           fpi_device_error_new (FP_DEVICE_ERROR_GENERAL));
++      return;
++    }
++
++  self->dev_ctx->tls_data = g_malloc (transfer->actual_length);
++  memcpy (self->dev_ctx->tls_data, transfer->buffer, transfer->actual_length);
++  self->dev_ctx->tls_data_len = transfer->actual_length;
+   fpi_ssm_next_state (transfer->ssm);
+ }
+ 
+@@ -1788,6 +1811,10 @@
+ fpc_read_0b (FpiSsm *ssm, FpDevice *dev)
+ {
+   FpiUsbTransfer *transfer = fpi_usb_transfer_new (dev);
++  FpiDeviceFpcMoh *self = FPI_DEVICE_FPCMOH (dev);
++
++  g_clear_pointer (&self->dev_ctx->tls_data, g_free);
++  self->dev_ctx->tls_data_len = 0;
+ 
+   fpi_usb_transfer_fill_control (transfer,
+                                  G_USB_DEVICE_DIRECTION_DEVICE_TO_HOST,
+@@ -1798,7 +1825,7 @@
+                                  0x00,
+                                  121);
+   transfer->ssm = ssm;
+-  transfer->short_is_error = TRUE;
++  transfer->short_is_error = FALSE;
+   fpi_usb_transfer_submit (transfer,
+                            CTRL_TIMEOUT,
+                            NULL,
+@@ -1827,8 +1854,9 @@
+     }
+   if (fpc_x_env ("FPC_A921_SKIP_0B", 0))
+     {
+-      fp_dbg ("a921-probe: skipping 0x0b, tls_data left zeroed");
+-      memset (FPI_DEVICE_FPCMOH (device)->dev_ctx->tls_data, 0, 121);
++      fp_dbg ("a921-probe: skipping 0x0b; TLS container unavailable");
++      g_clear_pointer (&FPI_DEVICE_FPCMOH (device)->dev_ctx->tls_data, g_free);
++      FPI_DEVICE_FPCMOH (device)->dev_ctx->tls_data_len = 0;
+       fpi_ssm_next_state (transfer->ssm);
+       return;
+     }
+@@ -1969,6 +1997,7 @@
+     {
+       fpi_ssm_mark_failed (transfer->ssm,
+                            fpi_device_error_new (FP_DEVICE_ERROR_GENERAL));
++      return;
+     }
+ 
+   fpi_ssm_next_state (transfer->ssm);
+@@ -2022,8 +2051,11 @@
+   int ret = fpc_init_evt_handler (device, transfer->buffer, transfer->actual_length);
+ 
+   if (ret)
+-    fpi_ssm_mark_failed (transfer->ssm,
+-                         fpi_device_error_new (FP_DEVICE_ERROR_GENERAL));
++    {
++      fpi_ssm_mark_failed (transfer->ssm,
++                           fpi_device_error_new (FP_DEVICE_ERROR_GENERAL));
++      return;
++    }
+ 
+   fpi_ssm_next_state (transfer->ssm);
+ }
+@@ -2082,7 +2114,14 @@
+ 
+     case FPC_INIT_TLS_CONNECT:
+       {
+-        fpc_connect_tls (device, self->dev_ctx);
++        status = fpc_connect_tls (device, self->dev_ctx);
++        if (status != 0)
++          {
++            fp_err ("%s: TLS setup failed: %d", G_STRFUNC, status);
++            fpi_ssm_mark_failed (ssm,
++                                 fpi_device_error_new (FP_DEVICE_ERROR_GENERAL));
++            return;
++          }
+         fpi_ssm_next_state (ssm);
+       }
+       break;
+@@ -2271,14 +2310,8 @@
+ 
+   fp_dbg ("Enter %s, %d", G_STRFUNC, __LINE__);
+ 
+-  //the key buffer is 1000 bytes. We will receive 121 bytes encrypted key
+-  device_context->tls_data_len = 1000;
+-  device_context->tls_data = g_malloc (device_context->tls_data_len);
+-  if (!device_context->tls_data)
+-    {
+-      fp_err ("%s: tls_data g_malloc failed", G_STRFUNC);
+-      return result;
+-    }
++  device_context->tls_data = NULL;
++  device_context->tls_data_len = 0;
+ 
+   fp_dbg ("Exit %s, %d", G_STRFUNC, __LINE__);
+   return result;
