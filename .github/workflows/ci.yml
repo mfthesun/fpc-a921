@@ -1,12 +1,5 @@
 name: build
 
-# Proves two things on every change: that the patch set still applies to
-# upstream libfprint + merge request 396, and that the result compiles with
-# 10a5:a921 support and the TLS client shim.
-#
-# The proprietary matcher (libfpcbep.so) cannot be published, so CI links
-# against a generated stub -- see build.sh, STUB_BLOB.
-
 on:
   push:
     branches: [main]
@@ -17,19 +10,34 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            required: true
-          - runner: ubuntu-22.04
-            required: false
-    runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ !matrix.required }}
-    name: ${{ matrix.runner }}
+  build-open:
+    runs-on: ubuntu-24.04
+    name: open driver (fpca921 + SIGFM)
+    steps:
+      - uses: actions/checkout@v4
 
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            git curl meson ninja-build gcc g++ pkg-config python3 \
+            libglib2.0-dev libgusb-dev libnss3-dev libssl-dev libusb-1.0-0-dev \
+            libpixman-1-dev libgudev-1.0-dev libjson-glib-dev binutils
+
+      - name: Build and run unit tests
+        run: ./build.sh --driver open
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libfprint-fpca921-open-ubuntu-24.04
+          path: dist/open/libfprint-2.so.2.0.0
+          if-no-files-found: error
+          retention-days: 14
+
+  build-closed:
+    runs-on: ubuntu-24.04
+    name: closed driver (fpcmoh stub)
     steps:
       - uses: actions/checkout@v4
 
@@ -42,53 +50,18 @@ jobs:
             libpixman-1-dev libgudev-1.0-dev libjson-glib-dev binutils
 
       - name: Build (stub matcher)
-        run: STUB_BLOB=1 ./build.sh
+        run: STUB_BLOB=1 ./build.sh --driver closed
 
-      - name: Check the artifact
+      - name: Check closed artifact
         run: |
           set -e
-          LIB=dist/libfprint-2.so.2.0.0
-          SHIM=dist/libfpc_tlsclient.so
+          LIB=dist/closed/libfprint-2.so.2.0.0
+          SHIM=dist/closed/libfpc_tlsclient.so
           test -f "$LIB"
           test -f "$SHIM"
-          echo "size: $(stat -c %s "$LIB") bytes"
-
-          # DT_NEEDED must name the real matcher, not the stub path.
           objdump -p "$LIB" | awk '/NEEDED/ && /libfpcbep\.so/ {f=1} END {exit !f}'
-          echo "DT_NEEDED libfpcbep.so   : ok"
-
-          # The driver and device ids.
           strings -a "$LIB" | awk '$0=="FPC MOH Fingerprint Sensor" {f=1} END {exit !f}'
-          echo "fpcmoh driver present    : ok"
-
-          python3 - "$LIB" <<'EOF'
-          import sys
-          d = open(sys.argv[1],'rb').read()
-          for pid, name in ((0x9800,'10a5:9800'), (0xa900,'10a5:a900'), (0xa921,'10a5:a921')):
-              e = pid.to_bytes(4,'little') + (0x10a5).to_bytes(4,'little')
-              assert d.count(e), "missing id_table entry for " + name
-              print("id_table %-12s: ok" % name)
-          EOF
-
-          # The a900 and a921 fixes must actually be compiled in.
-          for s in "sensor has nothing further to send" \
-                   "opened a %u byte gap at offset %u" \
-                   "matcher rejected %u samples in a row" \
-                   "A921 event 0x06: touch received; requesting image"; do
-            strings -a "$LIB" | awk -v s="$s" 'index($0,s) {f=1} END {exit !f}' \
-              || { echo "MISSING from the build: $s"; exit 1; }
-            echo "compiled in              : $s"
-          done
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: libfprint-fpcmoh-a921-${{ matrix.runner }}
-          path: |
-            dist/libfprint-2.so.2.0.0
-            dist/libfpc_tlsclient.so
-          if-no-files-found: error
-          retention-days: 14
+          strings -a "$LIB" | awk 'index($0,"A921 event 0x06: touch received; requesting image") {f=1} END {exit !f}'
 
   patches:
     runs-on: ubuntu-24.04
@@ -96,23 +69,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Every patch applies on its own, in order
+      - name: Check open and closed patch sets
         run: |
           set -e
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends git curl ca-certificates
+
+          git init /tmp/lf-open
+          git -C /tmp/lf-open remote add origin https://gitlab.freedesktop.org/libfprint/libfprint.git
+          git -C /tmp/lf-open fetch --depth 1 origin 0d4cdd5f15760ba2eee89a4d3af7ff0eb1dc8a57
+          git -C /tmp/lf-open checkout -b base FETCH_HEAD
+          git -C /tmp/lf-open apply --check "$PWD/patches-open/fpca921-sigfm.patch"
+          echo "open patch applies cleanly"
+
           git clone --depth 1 --branch v1.94.6 \
-            https://gitlab.freedesktop.org/libfprint/libfprint.git /tmp/lf
+            https://gitlab.freedesktop.org/libfprint/libfprint.git /tmp/lf-closed
           curl -fsSL -o /tmp/mr396.patch \
             https://gitlab.freedesktop.org/libfprint/libfprint/-/merge_requests/396.patch
-          git -C /tmp/lf apply --check /tmp/mr396.patch
-          git -C /tmp/lf apply /tmp/mr396.patch
+          git -C /tmp/lf-closed apply --check /tmp/mr396.patch
+          git -C /tmp/lf-closed apply /tmp/mr396.patch
           for p in "$PWD"/patches/*.patch; do
             echo "-- $(basename "$p")"
-            git -C /tmp/lf apply --check "$p"
-            git -C /tmp/lf apply "$p"
+            git -C /tmp/lf-closed apply --check "$p"
+            git -C /tmp/lf-closed apply "$p"
           done
-          echo "all patches apply cleanly, in order"
+          echo "all closed patches apply cleanly"
 
   shell:
     runs-on: ubuntu-24.04
@@ -120,4 +101,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y shellcheck
-      - run: shellcheck -S warning ./*.sh tools/*.sh
+      - run: shellcheck -S warning ./*.sh

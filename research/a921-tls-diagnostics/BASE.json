@@ -1,8 +1,0 @@
-{
-  "base_file": "libfprint/drivers/fpcmoh/fpc.c",
-  "base_sha256": "3eb5cfa5c44ae48678c6a9209a6b55c2dcb199b22c2c4b4c0b4146a5c8569a2a",
-  "patched_sha256": "6dd7d2b100349d18090e39896ac74adead659fb111fff0fc4c5c277b09d35add",
-  "t04_source": "2026-11-15-t04-a921-reconstruction-235617",
-  "branch": "fix/a921-tls-diagnostics-20261116",
-  "head": "a59c133de5050c44979e0e058159721b2885f928"
-}
