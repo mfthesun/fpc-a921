@@ -1,0 +1,162 @@
+From: fpc-a921 local DRA-XX bring-up
+Subject: [PATCH] fpcmoh: validate a921 finger events, set EP_IN=1, and propagate identify errors
+
+Define FPC_EVT_FINGER_UP (0x07), use bulk IN endpoint 1 for a921,
+validate FINGER_DWN/FINGER_UP and TLS keepalive events before requesting an
+image, tolerate delayed finger notifications during image reads, and propagate
+negative fpc_identify() errors.
+---
+--- a/libfprint/drivers/fpcmoh/fpc.h
++++ b/libfprint/drivers/fpcmoh/fpc.h
+@@ -48,6 +48,7 @@
+ 
+ #define FPC_EVT_INIT_RESULT (0x02)
+ #define FPC_EVT_FINGER_DWN (0x06)
++#define FPC_EVT_FINGER_UP (0x07)
+ #define FPC_EVT_IMG (0x08)
+ #define FPC_EVT_FID_DATA (0x31)
+ 
+@@ -99,7 +100,7 @@
+ #define DATA_TIMEOUT (5000)
+ 
+ /* Usb port setting */
+-#define EP_IN (2 | FPI_USB_ENDPOINT_IN)
++#define EP_IN (1 | FPI_USB_ENDPOINT_IN)
+ #define EP_IN_MAX_BUF_SIZE (2048)
+ 
+ 
+--- a/libfprint/drivers/fpcmoh/fpc.c
++++ b/libfprint/drivers/fpcmoh/fpc.c
+@@ -771,6 +771,7 @@
+ 
+       remaining_samples = 0;
+       result = fpc_tee_enroll (self->dev_ctx->bio, &remaining_samples);
++      g_message ("A921 enrollment sample processed: matcher status %d", result);
+       fp_dbg ("%s: fpc_tee_enroll -> %d, remaining %u (%u accepted, %u rejected)",
+               G_STRFUNC, result, remaining_samples, self->enroll_count,
+               self->enroll_rejects);
+@@ -861,6 +862,49 @@
+ }
+ 
+ static void
++fpc_wait4finger_event (FpiUsbTransfer *transfer, FpDevice *device)
++{
++  if (transfer->actual_length >= sizeof (evt_hdr_t))
++    {
++      const evt_hdr_t *evt = (const evt_hdr_t *) transfer->buffer;
++      guint32 len = fpc32 (evt->length);
++      guint32 id = fpc32 (evt->cmdid);
++
++      if (len == transfer->actual_length && fpc32 (evt->status) == 0)
++        {
++          if (id == FPC_EVT_FINGER_DWN)
++            {
++              g_message ("A921 event 0x06: touch received; requesting image");
++              fpi_ssm_next_state (transfer->ssm);
++              return;
++            }
++          if (id == FPC_EVT_FINGER_UP)
++            {
++              g_message ("A921 event 0x07: release received; waiting for touch");
++              fpi_ssm_jump_to_state (transfer->ssm, fpi_ssm_get_cur_state (transfer->ssm));
++              return;
++            }
++          if (id == 0x05 && len > sizeof (evt_hdr_t))
++            {
++              /* Consume a TLS keepalive before waiting for a fresh finger event. */
++              fpc_tls_buff_clear ();
++              fpc_tls_buff_put (transfer->buffer + sizeof (evt_hdr_t), len - sizeof (evt_hdr_t));
++              fpc_process_data (FPI_DEVICE_FPCMOH (device), "finger-wait TLS record", TRUE);
++              fpi_ssm_jump_to_state (transfer->ssm, fpi_ssm_get_cur_state (transfer->ssm));
++              return;
++            }
++        }
++      fp_err ("%s: unexpected event id %u len %u status %u", G_STRFUNC,
++              id, len, fpc32 (evt->status));
++    }
++  else
++    fp_err ("%s: truncated finger event", G_STRFUNC);
++
++  fpi_ssm_mark_failed (transfer->ssm, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
++}
++
++
++static void
+ fpc_enroll_wait4finger_cb (FpiUsbTransfer *transfer,
+                            FpDevice       *device,
+                            gpointer        user_data,
+@@ -884,7 +928,7 @@
+       return;
+     }
+ 
+-  fpi_ssm_next_state (transfer->ssm);
++  fpc_wait4finger_event (transfer, device);
+ }
+ 
+ static void
+@@ -909,7 +953,7 @@
+       return;
+     }
+ 
+-  fpi_ssm_next_state (transfer->ssm);
++  fpc_wait4finger_event (transfer, device);
+ }
+ 
+ static void
+@@ -955,7 +999,27 @@
+ 
+   if (transfer->actual_length <= sizeof (evt_hdr_t) && expect_len == 0)
+     {
+-      fp_err ("%s: len %lu err!", G_STRFUNC, transfer->actual_length);
++      if (transfer->actual_length == sizeof (evt_hdr_t))
++        {
++          const evt_hdr_t *evt = (const evt_hdr_t *) transfer->buffer;
++          guint32 id = fpc32 (evt->cmdid);
++          guint32 len = fpc32 (evt->length);
++          guint32 status = fpc32 (evt->status);
++
++          /* a921 may deliver a delayed finger notification ahead of the image. */
++          if (len == sizeof (evt_hdr_t) && status == 0 &&
++              (id == FPC_EVT_FINGER_DWN || id == FPC_EVT_FINGER_UP))
++            {
++              g_message ("A921 event 0x%02x during image read: continuing the same capture", id);
++              fpi_ssm_jump_to_state (transfer->ssm, fpi_ssm_get_cur_state (transfer->ssm));
++              return;
++            }
++          fp_err ("%s: unexpected header id %u len %u status %u", G_STRFUNC,
++                  id, len, status);
++        }
++      else
++        fp_err ("%s: truncated header (%" G_GSIZE_FORMAT " bytes)",
++                G_STRFUNC, transfer->actual_length);
+       fpi_ssm_mark_failed (transfer->ssm,
+                            fpi_device_error_new (FP_DEVICE_ERROR_GENERAL));
+       return;
+@@ -1584,9 +1648,13 @@
+         }
+       fpc_tee_db_close (tee);
+ 
+-      if (fpc_identify (device, &update) > 0)
++      result = fpc_identify (device, &update);
++      if (result < 0)
++        return result;
++      if (result > 0)
+         {
+           is_match = TRUE;
++          result = 0;
+           break;
+         }
+     }
+@@ -1731,8 +1799,10 @@
+ 
+     case FP_VERIFY_IDENTIFY:
+       {
+-        fpcmoh_match_report (device, self->dev_ctx->bio);
+-        fpi_ssm_mark_completed (self->identify_ssm);
++        if (fpcmoh_match_report (device, self->dev_ctx->bio) != 0)
++          fpi_ssm_mark_failed (ssm, fpi_device_error_new (FP_DEVICE_ERROR_GENERAL));
++        else
++          fpi_ssm_mark_completed (ssm);
+       }
+       break;
+ 
