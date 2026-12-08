@@ -18,7 +18,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$SRC/build"
 
-OPEN_BASE_COMMIT="0d4cdd5f15760ba2eee89a4d3af7ff0eb1dc8a57"
+OPEN_BASE_COMMIT="e7d5dff00aec813df43ed8d13dcd5b5e6ee1ca9b"
 OPEN_PATCH="$SRC/patches-open/fpca921-sigfm.patch"
 OPEN_TREE="$BUILD/libfprint-open-src"
 

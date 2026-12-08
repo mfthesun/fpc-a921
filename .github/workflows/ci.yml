@@ -77,7 +77,7 @@ jobs:
 
           git init /tmp/lf-open
           git -C /tmp/lf-open remote add origin https://gitlab.freedesktop.org/libfprint/libfprint.git
-          git -C /tmp/lf-open fetch --depth 1 origin 0d4cdd5f15760ba2eee89a4d3af7ff0eb1dc8a57
+          git -C /tmp/lf-open fetch --depth 1 origin e7d5dff00aec813df43ed8d13dcd5b5e6ee1ca9b
           git -C /tmp/lf-open checkout -b base FETCH_HEAD
           git -C /tmp/lf-open apply --check "$PWD/patches-open/fpca921-sigfm.patch"
           echo "open patch applies cleanly"
