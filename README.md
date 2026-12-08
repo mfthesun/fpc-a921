@@ -69,3 +69,9 @@ sudo ./uninstall.sh
 
 - Based on the original `fpcmoh` + `10a5:a900`/`a921` reverse-engineering work in [`cityji/fpc-a921`](https://github.com/cityji/fpc-a921) and `libfprint` MR 396.
 - Open-source `fpca921` protocol bring-up, `WAIT_RELEASE` firmware fix, and pure-C SIGFM matcher developed for HONOR MagicBook Pro 16 2024 (DRA-XX).
+
+## Related Repositories (HONOR MagicBook Pro 16 Linux)
+
+- **Main support hub (WMI, keyboard backlight, upstream patches)**: [`mfthesun/honor-magicbook-pro-16-linux`](https://github.com/mfthesun/honor-magicbook-pro-16-linux)
+- **Audio (6-speaker DSP & EasyEffects)**: [`mfthesun/magicbook-linux-audio`](https://github.com/mfthesun/magicbook-linux-audio)
+- **Keyboard layouts**: [`mfthesun/magicbook-keyboard-layouts`](https://github.com/mfthesun/magicbook-keyboard-layouts)
